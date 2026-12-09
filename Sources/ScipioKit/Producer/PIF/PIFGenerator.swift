@@ -64,6 +64,12 @@ struct PIFGenerator {
             updateTarget(&target, sdk: sdk)
         }
 
+        let productOwnership = ProductOwnership(modules: allModules)
+        manipulator.disambiguateDuplicateProductGUIDs(
+            packageIdentityOfModule: productOwnership.packageIdentityOfModule,
+            productProviders: productOwnership.productProviders
+        )
+
         let newJSONData = try manipulator.dump()
 
         let path = destinationDir.appending(component: "manifest-\(packageName)-\(sdk.settingValue).pif")
@@ -245,5 +251,37 @@ struct PIFGenerator {
 extension PIFKit.Target {
     fileprivate var c99Name: String {
         name.spm_mangledToC99ExtendedIdentifier()
+    }
+}
+
+/// Which package defines each module and which package provides each product a package depends on.
+///
+/// Used to disambiguate product targets in the PIF when several packages vend a product with the same name.
+struct ProductOwnership {
+    /// The identity of the package defining each module, keyed by module name.
+    var packageIdentityOfModule: [String: String] = [:]
+    /// For each package identity, the identity of the package providing each depended product, keyed by product name.
+    ///
+    /// A product name is omitted when the package depends on same-named products of several packages,
+    /// because the PIF reference alone cannot tell them apart.
+    var productProviders: [String: [String: String]] = [:]
+
+    init(modules: some Sequence<ResolvedModule>) {
+        var ambiguousProducts: Set<[String]> = []
+        for module in modules {
+            let packageIdentity = module.packageID.packageIdentity
+            packageIdentityOfModule[module.name] = packageIdentity
+            for case .product(let product, _) in module.dependencies {
+                let provider = product.packageID.packageIdentity
+                let existing = productProviders[packageIdentity]?[product.name]
+                if let existing, existing != provider {
+                    ambiguousProducts.insert([packageIdentity, product.name])
+                }
+                productProviders[packageIdentity, default: [:]][product.name] = provider
+            }
+        }
+        for key in ambiguousProducts {
+            productProviders[key[0]]?[key[1]] = nil
+        }
     }
 }

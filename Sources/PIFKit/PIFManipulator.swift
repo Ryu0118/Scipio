@@ -80,6 +80,128 @@ package final class PIFManipulator {
         }
     }
 
+    /// Gives a unique GUID to each package product target whose GUID is shared with a product of another package.
+    ///
+    /// `swift package dump-pif --build-system xcode` derives a product target GUID from the product name only,
+    /// so two packages vending a product with the same name produce duplicate GUIDs and swbuild refuses to load
+    /// the workspace ("The workspace contains multiple targets with the same GUID").
+    /// Each duplicated GUID gets the owning package identity appended, and every reference to it is pointed at
+    /// the product of the package that the referencing package actually depends on.
+    /// A duplicated GUID is left unchanged, together with all references to it, when any of its owners or of the
+    /// providers of its references cannot be determined; swbuild then reports the duplicate as before.
+    /// - Parameters:
+    ///   - packageIdentityOfModule: The identity of the package defining each module, keyed by module name.
+    ///   - productProviders: For each package identity, the identity of the package providing each product
+    ///     the package depends on, keyed by product name.
+    package func disambiguateDuplicateProductGUIDs(
+        packageIdentityOfModule: [String: String],
+        productProviders: [String: [String: String]]
+    ) {
+        let objects = topLevelObject.arrayValue
+        let targetIndices = objects.indices.filter { objects[$0]["type"].stringValue == "target" }
+
+        var productTargetIndicesByGUID: [String: [Int]] = [:]
+        for index in targetIndices {
+            let guid = objects[index]["contents"]["guid"].stringValue
+            guard guid.hasPrefix(Self.productGUIDPrefix) else { continue }
+            productTargetIndicesByGUID[guid, default: []].append(index)
+        }
+        let duplicatedGUIDs = productTargetIndicesByGUID.filter { $0.value.count > 1 }
+        guard !duplicatedGUIDs.isEmpty else { return }
+
+        let packageIdentityOfTarget = resolvePackageIdentityOfTargets(packageIdentityOfModule: packageIdentityOfModule)
+        let referencePaths = targetIndices.map { (index: $0, paths: Self.referencePaths(in: objects[$0]["contents"])) }
+
+        for (guid, ownerIndices) in duplicatedGUIDs {
+            // Rewrite a GUID only when every owner and every reference resolves,
+            // so a partial rewrite never leaves a reference to a GUID that no longer exists.
+            let owners = ownerIndices.compactMap { packageIdentityOfTarget[$0] }
+            guard owners.count == ownerIndices.count, Set(owners).count == owners.count,
+                  let productName = Self.productName(ofGUID: guid) else {
+                continue
+            }
+            let uniqueGUIDs = Dictionary(uniqueKeysWithValues: owners.map { ($0, "\(guid)@\($0)") })
+
+            var rewrites: [ReferenceRewrite] = []
+            var isResolvable = true
+            for (index, paths) in referencePaths {
+                for path in paths where objects[index]["contents"][path].stringValue == guid {
+                    guard let packageIdentity = packageIdentityOfTarget[index],
+                          let provider = productProviders[packageIdentity]?[productName],
+                          let uniqueGUID = uniqueGUIDs[provider] else {
+                        isResolvable = false
+                        break
+                    }
+                    rewrites.append(ReferenceRewrite(index: index, path: path, guid: uniqueGUID))
+                }
+                if !isResolvable { break }
+            }
+            guard isResolvable else { continue }
+
+            for (index, owner) in zip(ownerIndices, owners) {
+                topLevelObject[index]["contents"]["guid"].string = uniqueGUIDs[owner]
+            }
+            for rewrite in rewrites {
+                topLevelObject[rewrite.index]["contents"][rewrite.path].string = rewrite.guid
+            }
+        }
+    }
+
+    private struct ReferenceRewrite {
+        var index: Int
+        var path: [any JSONSubscriptType]
+        var guid: String
+    }
+
+    /// Paths of the values referring to other targets by GUID in the contents of a target.
+    private static func referencePaths(in contents: JSON) -> [[any JSONSubscriptType]] {
+        var paths: [[any JSONSubscriptType]] = contents["dependencies"].arrayValue.indices.map { ["dependencies", $0, "guid"] }
+        paths += contents["frameworksBuildPhase"]["buildFiles"].arrayValue.indices.map {
+            ["frameworksBuildPhase", "buildFiles", $0, "targetReference"]
+        }
+        for phaseIndex in contents["buildPhases"].arrayValue.indices {
+            paths += contents["buildPhases"][phaseIndex]["buildFiles"].arrayValue.indices.map {
+                ["buildPhases", phaseIndex, "buildFiles", $0, "targetReference"]
+            }
+        }
+        return paths
+    }
+
+    /// Resolves the identity of the package owning each target, keyed by the index of the target object.
+    ///
+    /// A project lists the signatures of its targets; the package is identified by a module target it contains.
+    private func resolvePackageIdentityOfTargets(packageIdentityOfModule: [String: String]) -> [Int: String] {
+        let objects = topLevelObject.arrayValue
+        var targetIndexBySignature: [String: Int] = [:]
+        for index in objects.indices where objects[index]["type"].stringValue == "target" {
+            targetIndexBySignature[objects[index]["signature"].stringValue] = index
+        }
+
+        var result: [Int: String] = [:]
+        for project in objects where project["type"].stringValue == "project" {
+            let indices = project["contents"]["targets"].arrayValue.compactMap { targetIndexBySignature[$0.stringValue] }
+            let packageIdentity = indices.lazy.compactMap { index -> String? in
+                let contents = objects[index]["contents"]
+                guard !contents["guid"].stringValue.hasPrefix(Self.productGUIDPrefix) else { return nil }
+                return packageIdentityOfModule[contents["name"].stringValue]
+            }.first
+            guard let packageIdentity else { continue }
+            for index in indices {
+                result[index] = packageIdentity
+            }
+        }
+        return result
+    }
+
+    private static let productGUIDPrefix = "PACKAGE-PRODUCT:"
+
+    /// Extracts `Foo` from a product GUID such as `PACKAGE-PRODUCT:Foo@11`.
+    private static func productName(ofGUID guid: String) -> String? {
+        guard guid.hasPrefix(productGUIDPrefix) else { return nil }
+        let name = guid.dropFirst(productGUIDPrefix.count)
+        return String(name.split(separator: "@", maxSplits: 1, omittingEmptySubsequences: false).first ?? name)
+    }
+
     private static func guidMatches(_ guid: String, dependency: PIFDependency) -> Bool {
         let prefix = switch dependency {
         case .target(let name): "PACKAGE-TARGET:\(name)"

@@ -53,6 +53,8 @@ private actor BufferedXCBuildMessageExecutor {
     // FIXME: store log on file
     private var allMessages: [String] = []
 
+    private var pendingBytes: [UInt8] = []
+
     private var parseError: Error?
     private var executeError: Error?
 
@@ -68,7 +70,9 @@ private actor BufferedXCBuildMessageExecutor {
 
         do {
             _ = try await executor.execute(args)
+            flushPendingLine()
         } catch let error as ProcessExecutorError {
+            flushPendingLine()
             switch error {
             case .executableNotFound, .signalled, .unknownError: throw error
             case .terminated:
@@ -85,13 +89,32 @@ private actor BufferedXCBuildMessageExecutor {
     }
 
     private func parse(bytes: [UInt8]) {
-        let jsons = String(bytes: bytes, encoding: .utf8)?
-            .components(separatedBy: "\n")
-            .compactMap { $0.data(using: .utf8) } ?? []
-        for json in jsons {
-            if let message = try? jsonDecoder.decode(XCBuildMessage.self, from: json) {
-                handle(message: message)
-            }
+        // Output chunks are not aligned to lines, so keep the trailing partial line until its newline arrives.
+        pendingBytes.append(contentsOf: bytes)
+        while let newlineIndex = pendingBytes.firstIndex(of: UInt8(ascii: "\n")) {
+            let line = Array(pendingBytes[..<newlineIndex])
+            pendingBytes.removeSubrange(...newlineIndex)
+            parse(line: line)
+        }
+    }
+
+    private func flushPendingLine() {
+        guard !pendingBytes.isEmpty else { return }
+        let line = pendingBytes
+        pendingBytes.removeAll()
+        parse(line: line)
+    }
+
+    private func parse(line: [UInt8]) {
+        if let message = try? jsonDecoder.decode(XCBuildMessage.self, from: Data(line)) {
+            handle(message: message)
+            return
+        }
+        // xcbuild reports some failures, such as an invalid PIF, as plain text instead of JSON messages.
+        // Keep them so they show up in the error instead of being dropped silently.
+        let text = String(decoding: line, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        if !text.isEmpty {
+            log(text)
         }
     }
 
