@@ -101,7 +101,8 @@ struct PIFGenerator {
         configuration.buildSettings["PRODUCT_MODULE_NAME"] = "$(EXECUTABLE_NAME:c99extidentifier)"
 #endif
         configuration.buildSettings["EXECUTABLE_NAME"] = .string(target.c99Name)
-        configuration.buildSettings["TARGET_NAME"] = .string(name)
+        // TARGET_NAME is left as SwiftPM assigned it (`<name>_Module`). Overriding it with the module name makes it equal to the
+        // TARGET_NAME of a dynamic library product of the same name, and both targets would then write the same intermediates.
         configuration.buildSettings["PRODUCT_BUNDLE_IDENTIFIER"] = .string(name.spm_mangledToBundleIdentifier())
         configuration.buildSettings["CLANG_ENABLE_MODULES"] = true
         configuration.buildSettings["DEFINES_MODULE"] = true

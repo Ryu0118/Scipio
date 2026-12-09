@@ -18,6 +18,7 @@ private let clangPackageWithUmbrellaDirectoryPath = fixturePath.appendingPathCom
 private let clangPackageWithInterdependentHeadersPath = fixturePath.appendingPathComponent("ClangPackageWithInterdependentHeaders")
 private let packageWithSystemLibraryTargetPath = fixturePath.appendingPathComponent("PackageWithSystemLibraryTarget")
 private let packageWithStandaloneExecutableTargetPath = fixturePath.appendingPathComponent("PackageWithStandaloneExecutableTarget")
+private let packageWithSameNamedDynamicProductPath = fixturePath.appendingPathComponent("PackageWithSameNamedDynamicProduct")
 
 private struct InfoPlist: Decodable {
     var bundleVersion: String
@@ -402,6 +403,32 @@ final class RunnerTests: XCTestCase {
             fileManager.fileExists(atPath: frameworkOutputDir.appendingPathComponent("HelperTool.xcframework").path),
             "HelperTool.xcframework should not be produced for a pruned executable target"
         )
+    }
+
+    /// A dynamic library product named like its module (`Foo` in DynLib), consumed by another package's module (`Bar`).
+    /// Both PIF targets get the same TARGET_NAME unless SwiftPM's `Foo_Module` is kept, and XCBuild then fails with
+    /// "duplicate output file ... Foo.build/Foo.DependencyMetadataFileList".
+    func testBuildModuleDependingOnSameNamedDynamicProduct() async throws {
+        let runner = Runner(
+            mode: .prepareDependencies,
+            options: .init(
+                baseBuildOptions: .init(isSimulatorSupported: false),
+                shouldOnlyUseVersionsFromResolvedFile: false
+            )
+        )
+        do {
+            try await runner.run(packageDirectory: packageWithSameNamedDynamicProductPath,
+                                 frameworkOutputDir: .custom(frameworkOutputDir))
+        } catch {
+            XCTFail("Build should be succeeded. \(error.localizedDescription)")
+        }
+
+        for name in ["Bar", "Foo"] {
+            XCTAssertTrue(
+                fileManager.fileExists(atPath: frameworkOutputDir.appendingPathComponent("\(name).xcframework").path),
+                "\(name).xcframework should be produced"
+            )
+        }
     }
 
     private func runProcess(_ launchPath: String, _ arguments: [String]) throws -> (status: Int32, output: String) {
