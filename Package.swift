@@ -37,8 +37,9 @@ let package = Package(
                  from: "4.2.1"),
         .package(url: "https://github.com/SwiftyJSON/SwiftyJSON.git",
                  from: "5.0.2"),
-        .package(url: "https://github.com/giginet/PackageManifestKit",
-                 from: "0.3.2"),
+        // Temporary: fixes decoding of `providers` in `.systemLibrary` targets (giginet/PackageManifestKit#6).
+        .package(url: "https://github.com/Ryu0118/PackageManifestKit",
+                 branch: "fix-system-package-provider-decoding"),
         .package(url: "https://github.com/mtj0928/swift-async-operations.git",
                  from: "0.5.0"),
     ],
