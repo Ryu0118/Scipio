@@ -47,7 +47,7 @@ struct PIFGenerator {
             "--package-path",
             packageLocator.packageDirectory.path(percentEncoded: false),
             "--build-system",
-            "xcode",
+            "swiftbuild",
         ]
         let jsonString = try await executor.execute(commands).unwrapOutput()
         let data = jsonString.data(using: .utf8)!
@@ -56,6 +56,7 @@ struct PIFGenerator {
 
     func generateJSON(for sdk: SDK, destinationDir: Foundation.URL) async throws -> Foundation.URL {
         let manipulator = try await buildPIFManipulator()
+        manipulator.removeDynamicTargetVariants()
         manipulator.removeHostMacroDependencies(
             macroPlan?.hostOnlyDependencies ?? [:], productDependencies: macroPlan?.hostOnlyProductDependencies ?? [:]
         )
@@ -73,7 +74,7 @@ struct PIFGenerator {
 
     private func updateTarget(_ target: inout PIFKit.Target, sdk: SDK) {
         switch target.productType {
-        case .objectFile:
+        case .objectFile, .swiftStaticLibrary:
             updateObjectFileTarget(&target, sdk: sdk)
         case .bundle:
             generateInfoPlistForResource(for: &target)
@@ -108,6 +109,9 @@ struct PIFGenerator {
         configuration.buildSettings["SKIP_INSTALL"] = false
         configuration.buildSettings["INSTALL_PATH"] = "/usr/local/lib"
         configuration.buildSettings["ONLY_ACTIVE_ARCH"] = false
+        // A swiftbuild PIF sets `LINKER_DRIVER = auto`, which links Swift-only targets with swiftc.
+        // Keep linking with clang so linker flags such as `-Wl,-make_mergeable` and user-supplied `-Wl,` flags still work.
+        configuration.buildSettings["LINKER_DRIVER"] = "clang"
 
         configuration.buildSettings["GENERATE_INFOPLIST_FILE"] = true
         // These values are required to ship built frameworks to AppStore as embedded frameworks
