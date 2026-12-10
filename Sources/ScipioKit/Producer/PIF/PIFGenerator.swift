@@ -48,6 +48,8 @@ struct PIFGenerator {
             packageLocator.packageDirectory.path(percentEncoded: false),
             "--build-system",
             "xcode",
+            // With prebuilt swift-syntax, SwiftPM can mark libraries that macros depend on as host-only.
+            "--disable-experimental-prebuilts",
         ]
         let jsonString = try await executor.execute(commands).unwrapOutput()
         let data = jsonString.data(using: .utf8)!
