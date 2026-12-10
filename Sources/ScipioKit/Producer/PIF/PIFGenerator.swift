@@ -47,7 +47,7 @@ struct PIFGenerator {
             "--package-path",
             packageLocator.packageDirectory.path(percentEncoded: false),
             "--build-system",
-            "xcode",
+            "swiftbuild",
             // With prebuilt swift-syntax, SwiftPM can mark libraries that macros depend on as host-only.
             "--disable-experimental-prebuilts",
         ]
@@ -58,6 +58,7 @@ struct PIFGenerator {
 
     func generateJSON(for sdk: SDK, destinationDir: Foundation.URL) async throws -> Foundation.URL {
         let manipulator = try await buildPIFManipulator()
+        manipulator.removeDynamicTargetVariants()
         manipulator.removeHostMacroDependencies(
             macroPlan?.hostOnlyDependencies ?? [:], productDependencies: macroPlan?.hostOnlyProductDependencies ?? [:]
         )
@@ -75,7 +76,7 @@ struct PIFGenerator {
 
     private func updateTarget(_ target: inout PIFKit.Target, sdk: SDK) {
         switch target.productType {
-        case .objectFile:
+        case .objectFile, .swiftStaticLibrary:
             updateObjectFileTarget(&target, sdk: sdk)
         case .bundle:
             generateInfoPlistForResource(for: &target)
@@ -109,6 +110,9 @@ struct PIFGenerator {
         configuration.buildSettings["SKIP_INSTALL"] = false
         configuration.buildSettings["INSTALL_PATH"] = "/usr/local/lib"
         configuration.buildSettings["ONLY_ACTIVE_ARCH"] = false
+        // A swiftbuild PIF sets this to `auto`, which links Swift-only targets with swiftc.
+        // swiftc does not accept `-Wl,` flags such as `-Wl,-make_mergeable`.
+        configuration.buildSettings["LINKER_DRIVER"] = "clang"
 
         configuration.buildSettings["GENERATE_INFOPLIST_FILE"] = true
         // These values are required to ship built frameworks to AppStore as embedded frameworks
