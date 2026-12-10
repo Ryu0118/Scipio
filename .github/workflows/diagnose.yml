@@ -1,0 +1,56 @@
+name: Diagnose MacroIntegrationTests
+on:
+  push:
+    branches: [diagnose-macro-integration]
+jobs:
+  repeat:
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: [bffa96b, 6ad66bd]
+        shard: [1, 2]
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.0.app/Contents/Developer
+      ENABLE_INTEGRATION_TESTS: 1
+      IS_CI: 1
+      DIAG_DIR: ${{ github.workspace }}/diag
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        fetch-depth: 0
+    - name: Check out the tested commit and record successful swbuild output
+      run: |
+        git checkout -q ${{ matrix.ref }}
+        mkdir -p "$DIAG_DIR"
+        python3 - <<'PY'
+        p = "Sources/ScipioKit/Producer/PIF/XCBuildExecutor.swift"
+        s = open(p).read()
+        a = "        if let parseError {\n"
+        assert s.count(a) == 1
+        s = s.replace(a, '''        if let dir = ProcessInfo.processInfo.environment["DIAG_DIR"] {
+                    let name = "\\(Date().timeIntervalSince1970)-\\(args.last ?? "").log"
+                    try? (args + allMessages).joined(separator: "\\n").write(toFile: dir + "/" + name, atomically: true, encoding: .utf8)
+                }
+        ''' + a)
+        open(p, "w").write(s)
+        PY
+        git diff
+    - run: swift build --build-tests
+    - name: Repeat the test
+      run: |
+        failed=0
+        for i in 1 2 3 4 5 6; do
+          rm -f "$DIAG_DIR"/*.log
+          if swift test --no-parallel --filter MacroIntegrationTests > test.txt 2>&1; then echo "RESULT ${{ matrix.ref }} #$i pass"; else
+            echo "RESULT ${{ matrix.ref }} #$i FAIL"; failed=1; cat test.txt
+            mkdir -p "failures/$i" && cp test.txt "$DIAG_DIR"/*.log "failures/$i/" || true
+          fi
+        done
+        exit $failed
+    - uses: actions/upload-artifact@v4
+      if: failure()
+      with:
+        name: failures-${{ matrix.ref }}-${{ matrix.shard }}
+        path: failures
