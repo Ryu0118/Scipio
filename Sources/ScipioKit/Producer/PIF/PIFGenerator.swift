@@ -102,7 +102,6 @@ struct PIFGenerator {
         configuration.buildSettings["PRODUCT_MODULE_NAME"] = "$(EXECUTABLE_NAME:c99extidentifier)"
 #endif
         configuration.buildSettings["EXECUTABLE_NAME"] = .string(target.c99Name)
-        configuration.buildSettings["TARGET_NAME"] = .string(name)
         configuration.buildSettings["PRODUCT_BUNDLE_IDENTIFIER"] = .string(name.spm_mangledToBundleIdentifier())
         configuration.buildSettings["CLANG_ENABLE_MODULES"] = true
         configuration.buildSettings["DEFINES_MODULE"] = true
@@ -112,6 +111,8 @@ struct PIFGenerator {
         // A swiftbuild PIF sets this to `auto`, which links Swift-only targets with swiftc.
         // swiftc does not accept `-Wl,` flags such as `-Wl,-make_mergeable`.
         configuration.buildSettings["LINKER_DRIVER"] = "clang"
+        // SwiftPM can restrict modules shared with macros to the host platform when it uses prebuilt swift-syntax.
+        configuration.buildSettings["SUPPORTED_PLATFORMS"] = "$(AVAILABLE_PLATFORMS)"
 
         configuration.buildSettings["GENERATE_INFOPLIST_FILE"] = true
         // These values are required to ship built frameworks to AppStore as embedded frameworks
