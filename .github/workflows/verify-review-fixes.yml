@@ -1,0 +1,23 @@
+name: Verify on all supported Xcode versions
+on:
+  push:
+    branches: [verify-review-fixes]
+jobs:
+  full:
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { xcode_version: "26.0.1", runner: macos-15 }
+          - { xcode_version: "26.4.1", runner: macos-26 }
+          - { xcode_version: "27.0", runner: xcode-27 }
+    runs-on: ${{ matrix.runner }}
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_${{ matrix.xcode_version }}.app/Contents/Developer
+      ENABLE_INTEGRATION_TESTS: 1
+      IS_CI: 1
+    steps:
+    - uses: actions/checkout@v7
+    - run: swift build
+    - run: swift test --no-parallel
