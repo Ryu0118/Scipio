@@ -8,6 +8,7 @@ struct DescriptionPackage: PackageLocator, Sendable {
     let graph: ModulesGraph
     let manifest: PackageManifestKit.Manifest
     let jsonDecoder = JSONDecoder()
+
     private let resolutionState: PackageResolutionState
 
     enum Error: LocalizedError {
