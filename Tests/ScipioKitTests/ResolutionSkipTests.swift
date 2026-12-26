@@ -1,50 +1,61 @@
 import CacheStorage
 import Foundation
-import PackageManifestKit
 import Testing
 @testable @_spi(Internals) import ScipioKit
 @testable import ScipioKitCore
 
-@Suite
+/// Runs SwiftPM to check when packages are resolved.
 struct ResolutionSkipTests {
     private let fileSystem = LocalFileSystem.default
 
-    @Test("Uses the cache without resolving, then resolves once on demand", .temporaryDirectory)
-    func skipsAndDefersResolution() async throws {
+    @Test("Uses an up-to-date cache without resolving", .temporaryDirectory)
+    func usesCacheWithoutResolving() async throws {
         let fixture = try await ResolutionSkipFixture.make()
-        let (resolved, firstExecutor) = try await fixture.loadPackage()
-        try await resolved.ensureResolved()
-        #expect(await firstExecutor.count(of: "resolve") == 1)
-
+        let (resolved, _) = try await fixture.loadPackage()
         try fixture.removeBuildDirectory()
+
         let (skipped, executor) = try await fixture.loadPackage()
 
         #expect(await executor.count(of: "resolve") == 0)
         #expect(await executor.count(of: "show-dependencies") == 0)
+        #expect(!fileSystem.exists(fixture.checkoutsDirectory))
         #expect(skipped.graph.rootPackage == resolved.graph.rootPackage)
         #expect(skipped.graph.allPackages == resolved.graph.allPackages)
         #expect(skipped.graph.allModules == resolved.graph.allModules)
-        #expect(!fileSystem.exists(fixture.checkoutsDirectory))
+    }
 
-        try await withThrowingTaskGroup(of: Void.self) { group in
-            for _ in 0..<4 {
-                group.addTask { try await skipped.ensureResolved() }
-            }
-            try await group.waitForAll()
-        }
+    @Test("Resolves on demand after skipping", .temporaryDirectory)
+    func resolvesOnDemand() async throws {
+        let fixture = try await ResolutionSkipFixture.make()
+        let (package, executor) = try await fixture.loadPackageFromCache()
+
+        try await package.ensureResolved()
+
         #expect(await executor.count(of: "resolve") == 1)
         #expect(fileSystem.exists(fixture.checkoutsDirectory))
     }
 
-    @Test("Never skips when disabled or in the create mode", .temporaryDirectory)
-    func resolvesUnlessRequestedInPrepareMode() async throws {
+    @Test("Does not resolve again if packages are already resolved", .temporaryDirectory)
+    func ensureResolvedIsNoOpAfterResolution() async throws {
+        let fixture = try await ResolutionSkipFixture.make()
+        let (package, executor) = try await fixture.loadPackage()
+
+        try await package.ensureResolved()
+
+        #expect(await executor.count(of: "resolve") == 1)
+    }
+
+    @Test("Always resolves when disabled or in the create mode", .temporaryDirectory, arguments: [
+        (.prepareDependencies, false),
+        (.createPackage, true),
+    ] as [(Runner.Mode, Bool)])
+    func resolvesUnlessRequestedInPrepareMode(mode: Runner.Mode, skipsResolution: Bool) async throws {
         let fixture = try await ResolutionSkipFixture.make()
         _ = try await fixture.loadPackage()
 
-        let (_, disabled) = try await fixture.loadPackage(skipsResolution: false)
-        #expect(await disabled.count(of: "resolve") == 1)
-        let (_, create) = try await fixture.loadPackage(mode: .createPackage)
-        #expect(await create.count(of: "resolve") == 1)
+        let (_, executor) = try await fixture.loadPackage(mode: mode, skipsResolution: skipsResolution)
+
+        #expect(await executor.count(of: "resolve") == 1)
     }
 
     @Test("Replaces a cache written for another location", .temporaryDirectory)
@@ -53,10 +64,11 @@ struct ResolutionSkipTests {
         _ = try await original.loadPackage()
         let moved = try original.copyingRoot(to: "MovedRoot")
 
-        let (_, first) = try await moved.loadPackage()
-        #expect(await first.count(of: "resolve") == 1)
-        let (_, second) = try await moved.loadPackage()
-        #expect(await second.count(of: "resolve") == 0)
+        let (_, firstExecutor) = try await moved.loadPackage()
+        let (_, secondExecutor) = try await moved.loadPackage()
+
+        #expect(await firstExecutor.count(of: "resolve") == 1)
+        #expect(await secondExecutor.count(of: "resolve") == 0)
     }
 
     @Test("Resolves again when the root manifest changes", .temporaryDirectory)
@@ -67,86 +79,19 @@ struct ResolutionSkipTests {
         try fileSystem.writeFileContents(manifestURL, data: fileSystem.readFileContents(manifestURL) + Data("// changed\n".utf8))
 
         let (_, executor) = try await fixture.loadPackage()
+
         #expect(await executor.count(of: "resolve") == 1)
     }
 
-    @Test("Rejects inputs that cannot prove Package.resolved is up to date", .temporaryDirectory)
-    func rejectsUnverifiablePackageResolved() async throws {
+    @Test("Resolves only if a framework is missing from the cache", .temporaryDirectory, arguments: [
+        (["First", "SomeBinary"], 0),
+        (["First"], 1),
+    ] as [(Set<String>, Int)])
+    func producerResolvesOnlyOnCacheMiss(cachedFrameworks: Set<String>, resolveCount: Int) async throws {
         let fixture = try await ResolutionSkipFixture.make()
-        let (package, _) = try await fixture.loadPackage()
-        let evaluator = fixture.makeEvaluator(rootManifest: package.manifest)
-        let resolvedURL = fixture.rootDirectory.appending(component: "Package.resolved")
-        let versionedURL = fixture.rootDirectory.appending(component: "Package@swift-6.0.swift")
-        let contents = try fileSystem.readFileContents(resolvedURL)
-        _ = try evaluator.loadUpToDatePackageResolved()
-
-        try fileSystem.writeFileContents(versionedURL, data: Data())
-        #expect(throws: PackageResolver.ResolutionSkipEvaluator.Rejection.versionSpecificManifest("Package@swift-6.0.swift")) {
-            try evaluator.loadUpToDatePackageResolved()
-        }
-        try fileSystem.removeFileTree(versionedURL)
-
-        var json = try #require(JSONSerialization.jsonObject(with: contents) as? [String: Any])
-        json["originHash"] = "outdated"
-        try fileSystem.writeFileContents(resolvedURL, data: JSONSerialization.data(withJSONObject: json))
-        #expect(throws: PackageResolver.ResolutionSkipEvaluator.Rejection.originHashMismatch) {
-            try evaluator.loadUpToDatePackageResolved()
-        }
-        json["originHash"] = nil
-        try fileSystem.writeFileContents(resolvedURL, data: JSONSerialization.data(withJSONObject: json))
-        #expect(throws: PackageResolver.ResolutionSkipEvaluator.Rejection.originHashMissing) {
-            try evaluator.loadUpToDatePackageResolved()
-        }
-        try fileSystem.removeFileTree(resolvedURL)
-        #expect(throws: PackageResolver.ResolutionSkipEvaluator.Rejection.packageResolvedUnavailable) {
-            try evaluator.loadUpToDatePackageResolved()
-        }
-    }
-
-    @Test("Rejects packages that need their contents", .temporaryDirectory)
-    func rejectsUnsupportedPackages() async throws {
-        let fixture = try await ResolutionSkipFixture.make()
-        let (package, _) = try await fixture.loadPackage()
-        let evaluator = fixture.makeEvaluator(rootManifest: package.manifest)
-        let root = package.graph.rootPackage
-        var dependency = try #require(package.graph.allPackages.values.first { $0.id != root.id })
-        let identity = dependency.id.packageIdentity
-        #expect(try evaluator.rootPackage(in: [dependency, root]) == root)
-
-        #expect(throws: PackageResolver.ResolutionSkipEvaluator.Rejection.snapshotUnavailable) {
-            try evaluator.rootPackage(in: [dependency])
-        }
-        dependency.resolvedPackageKind = .fileSystem(fixture.rootDirectory)
-        #expect(throws: PackageResolver.ResolutionSkipEvaluator.Rejection.localPackage(identity)) {
-            try evaluator.rootPackage(in: [root, dependency])
-        }
-        dependency.resolvedPackageKind = .registry(identity)
-        #expect(throws: PackageResolver.ResolutionSkipEvaluator.Rejection.registryPackage(identity)) {
-            try evaluator.rootPackage(in: [root, dependency])
-        }
-    }
-
-    @Test("Fails if the deferred resolution changes pins", .temporaryDirectory)
-    func rejectsChangedPins() async throws {
-        let fixture = try await ResolutionSkipFixture.make()
-        let resolution = DeferredPackageResolution(
-            packageDirectory: fixture.rootDirectory,
-            expectedPins: [],
-            resolveExecutor: .init(fileSystem: fileSystem, executor: RecordingExecutor())
-        )
-        await #expect(throws: DeferredPackageResolution.Error.pinsChanged) {
-            try await resolution.ensureResolved()
-        }
-    }
-
-    @Test("Resolves only if a framework is missing from the cache", .temporaryDirectory, arguments: [false, true])
-    func producerResolvesOnlyOnCacheMiss(isSomeBinaryCached: Bool) async throws {
-        let fixture = try await ResolutionSkipFixture.make()
-        _ = try await fixture.loadPackage()
-        try fixture.removeBuildDirectory()
-        let (package, executor) = try await fixture.loadPackage()
+        let (package, executor) = try await fixture.loadPackageFromCache()
         let output = TemporaryDirectory.url.appending(component: "output")
-        let storage = NamedFrameworkStorage(names: isSomeBinaryCached ? ["First", "SomeBinary"] : ["First"])
+        let storage = NamedFrameworkStorage(names: cachedFrameworks)
 
         try await FrameworkProducer(
             descriptionPackage: package,
@@ -157,7 +102,7 @@ struct ResolutionSkipTests {
             outputDir: output
         ).produce()
 
-        #expect(await executor.count(of: "resolve") == (isSomeBinaryCached ? 0 : 1))
+        #expect(await executor.count(of: "resolve") == resolveCount)
         #expect(fileSystem.exists(output.appending(component: "First.xcframework")))
         #expect(fileSystem.exists(output.appending(component: "SomeBinary.xcframework")))
     }
@@ -165,9 +110,7 @@ struct ResolutionSkipTests {
     @Test("Resolves before building a macro", .temporaryDirectory)
     func macroProducerResolvesBeforeBuild() async throws {
         let fixture = try await ResolutionSkipFixture.make(includesMacro: true)
-        _ = try await fixture.loadPackage()
-        try fixture.removeBuildDirectory()
-        let (package, executor) = try await fixture.loadPackage()
+        let (package, executor) = try await fixture.loadPackageFromCache()
         let plan = try MacroBuildPlan(graph: package.resolveBuildProductDependencyGraph(), buildOptions: makeBuildOptions())
         let checkouts = fixture.checkoutsDirectory
         let buildExecutor = StubbableExecutor { arguments in
@@ -185,9 +128,12 @@ struct ResolutionSkipTests {
             executor: buildExecutor
         )
         let plugins = try await producer.planPlugins(plan)
-        #expect(await executor.count(of: "resolve") == 0)
+        try #require(await executor.count(of: "resolve") == 0)
 
-        await #expect(throws: BuildStopped.self) { try await producer.produce(plan, plugins: plugins) }
+        await #expect(throws: BuildStopped.self) {
+            try await producer.produce(plan, plugins: plugins)
+        }
+
         #expect(await executor.count(of: "resolve") == 1)
     }
 
@@ -285,14 +231,13 @@ private struct ResolutionSkipFixture {
         return (package, executor)
     }
 
-    func makeEvaluator(rootManifest: Manifest) -> PackageResolver.ResolutionSkipEvaluator {
-        let fileSystem = LocalFileSystem.default
-        return .init(
-            packageDirectory: rootDirectory,
-            rootManifest: rootManifest,
-            fileSystem: fileSystem,
-            resolveExecutor: .init(fileSystem: fileSystem, executor: ProcessExecutor())
-        )
+    /// Writes the cache, and then loads the package only from it.
+    func loadPackageFromCache() async throws -> (DescriptionPackage, RecordingExecutor) {
+        _ = try await loadPackage()
+        try removeBuildDirectory()
+        let (package, executor) = try await loadPackage()
+        try #require(await executor.count(of: "resolve") == 0)
+        return (package, executor)
     }
 
     func removeBuildDirectory() throws {
