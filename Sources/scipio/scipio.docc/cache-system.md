@@ -125,7 +125,9 @@ See detail in <doc:build-pipeline>
 
 ## Skip Resolving Packages (Experimental)
 
-By default, Scipio runs `swift package resolve` on every run, even if all frameworks are cached. Use `--experimental-skip-resolve` to skip it while the resolved packages cache is up to date.
+Scipio needs the package graph to calculate cache keys, so it runs `swift package resolve` first on every run. This command also downloads every dependency. On a clean environment such as CI, Scipio downloads all dependencies even if every framework is then restored from the cache and none of the downloaded files are used.
+
+With `--experimental-skip-resolve`, Scipio reads the package graph from the resolved packages cache instead. If every framework and macro is valid or restored from caches, Scipio does not run `swift package resolve` or download any dependencies.
 
 ```bash
 $ scipio prepare MyDependencies \
@@ -134,17 +136,25 @@ $ scipio prepare MyDependencies \
     --experimental-skip-resolve
 ```
 
-If all artifacts are valid or restored from caches, Scipio does not fetch any packages. If any framework or macro is not cached, Scipio resolves packages once before it builds that artifact. This includes binary targets, which are cached in the same way as other targets.
-
 The option requires a resolved packages cache policy other than `disabled`. The `project` policy stores the cache in `.build/scipio`, so use `local` if you remove `.build` between runs.
 
-Scipio logs the reason and resolves packages as usual in the following cases:
+In a build script, set `experimentalSkipResolve` of `Runner.Options` to `true`. The option has an effect only in the prepare mode.
 
-- `Package.resolved` does not exist, or has no `originHash`. The root package requires `swift-tools-version` 6.0 or later.
-- The contents of the root manifest or the pins in `Package.resolved` have changed since the cache was written. Changes only in comments or formatting do not count.
-- The root package is at a different path from when the cache was written. Use the same checkout path on CI.
-- The dependencies contain a local package referenced by path, or a registry package.
+### When Scipio Still Resolves Packages
+
+If a framework or macro is not cached, Scipio needs the package contents to build or copy it. Scipio resolves packages once, and then builds only the missing artifacts.
+
+Scipio also resolves packages, and logs the reason, if it cannot use the cached package graph:
+
+| Case | Reason |
+|---|---|
+| There is no resolved packages cache yet, such as on the first run | There is no package graph to read. |
+| The root manifest or the pins in `Package.resolved` have changed | The cached graph is out of date. Changes only in comments or formatting do not count. |
+| `Package.resolved` does not exist or has no `originHash` | Scipio uses `originHash` to find the cache. It requires `swift-tools-version` 6.0 or later in the root package. |
+| The root package is at a different path | The cached graph contains absolute paths. Use the same checkout path on CI. |
+| A dependency is a local package referenced by path | Its contents can change without a change in the root package. |
+| A dependency comes from a package registry | The cache key needs the registry URL, which is stored in the downloaded package. |
+
+### Limitation
 
 Scipio cannot detect changes in a dependency's manifest that depend on the environment, such as environment variables or the toolchain version. In such a case, remove the resolved packages cache.
-
-In a build script, set `experimentalSkipResolve` of `Runner.Options` to `true`. The option has an effect only in the prepare mode.
