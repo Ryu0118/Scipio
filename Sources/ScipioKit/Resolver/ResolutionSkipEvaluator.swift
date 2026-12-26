@@ -46,11 +46,19 @@ extension PackageResolver {
             return packageResolved
         }
 
-        /// Returns the root package if it was cached for the current root manifest, and every restored package can be used without its checkout.
-        func rootPackage(in packages: some Collection<ResolvedPackage>) throws -> ResolvedPackage {
+        /// Finds the root package cached for the current root manifest.
+        func findRootPackage(in packages: some Collection<ResolvedPackage>) throws -> ResolvedPackage {
             guard let rootPackage = packages.first(where: { $0.manifest == rootManifest }) else {
                 throw Rejection.snapshotUnavailable
             }
+            return rootPackage
+        }
+
+        /// Rejects dependencies that cannot be used without resolving packages.
+        func rejectUnsupportedDependencies(
+            of rootPackage: ResolvedPackage,
+            in packages: some Collection<ResolvedPackage>
+        ) throws {
             for package in packages where package.id != rootPackage.id {
                 switch package.resolvedPackageKind {
                 case .root, .fileSystem:
@@ -62,7 +70,6 @@ extension PackageResolver {
                     continue
                 }
             }
-            return rootPackage
         }
     }
 }

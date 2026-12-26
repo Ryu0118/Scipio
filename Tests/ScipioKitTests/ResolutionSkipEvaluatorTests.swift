@@ -42,7 +42,17 @@ struct ResolutionSkipEvaluatorTests {
         }
     }
 
-    @Test("Finds the root package among source control dependencies", .temporaryDirectory, arguments: [
+    @Test("Finds the root package", .temporaryDirectory)
+    func findsRootPackage() throws {
+        let root = try ResolvedGraphFixtures.package(identity: "root", targets: [])
+        let other = try ResolvedGraphFixtures.package(identity: "other", targets: [])
+
+        let rootPackage = try makeEvaluator().findRootPackage(in: [other, root])
+
+        #expect(rootPackage.id == root.id)
+    }
+
+    @Test("Accepts source control dependencies", .temporaryDirectory, arguments: [
         .remoteSourceControl("https://github.com/example/dependency.git"),
         .localSourceControl(URL(filePath: "/tmp/dependency")),
     ] as [PackageKind])
@@ -50,9 +60,9 @@ struct ResolutionSkipEvaluatorTests {
         let root = try ResolvedGraphFixtures.package(identity: "root", targets: [])
         let dependency = try makeDependency(kind: kind)
 
-        let rootPackage = try makeEvaluator().rootPackage(in: [dependency, root])
-
-        #expect(rootPackage.id == root.id)
+        #expect(throws: Never.self) {
+            try makeEvaluator().rejectUnsupportedDependencies(of: root, in: [root, dependency])
+        }
     }
 
     @Test("Rejects dependencies that need their contents", .temporaryDirectory, arguments: [
@@ -68,7 +78,7 @@ struct ResolutionSkipEvaluatorTests {
         let dependency = try makeDependency(kind: kind)
 
         #expect(throws: rejection) {
-            try evaluator.rootPackage(in: [root, dependency])
+            try evaluator.rejectUnsupportedDependencies(of: root, in: [root, dependency])
         }
     }
 
@@ -78,7 +88,7 @@ struct ResolutionSkipEvaluatorTests {
         let other = try ResolvedGraphFixtures.package(identity: "other", targets: [])
 
         #expect(throws: Evaluator.Rejection.snapshotUnavailable) {
-            try evaluator.rootPackage(in: [other])
+            try evaluator.findRootPackage(in: [other])
         }
     }
 

@@ -513,7 +513,8 @@ extension PackageResolver {
         guard let (allPackages, allModules) = await restoreCache(for: packageResolved.originHash) else {
             throw ResolutionSkipEvaluator.Rejection.snapshotUnavailable
         }
-        let rootPackage = try evaluator.rootPackage(in: allPackages.values)
+        let rootPackage = try evaluator.findRootPackage(in: allPackages.values)
+        try evaluator.rejectUnsupportedDependencies(of: rootPackage, in: allPackages.values)
 
         logger.info("⏭️ Skip resolving packages because the resolved packages cache is up to date.", metadata: .color(.green))
         let deferredResolution = DeferredPackageResolution(
