@@ -36,15 +36,6 @@ enum CommandType {
         }
     }
 
-    var resolvedPackagesCachePolicies: [Runner.Options.ResolvedPackagesCachePolicy] {
-        switch self {
-        case .create:
-            return .disabled
-        case .prepare(_, let cachePolicies, _):
-            return cachePolicies
-        }
-    }
-
     var experimentalSkipResolve: Bool {
         switch self {
         case .create:
@@ -74,12 +65,30 @@ extension Runner {
         let runnerOptions = Runner.Options(
             baseBuildOptions: baseBuildOptions,
             shouldOnlyUseVersionsFromResolvedFile: buildOptions.shouldOnlyUseVersionsFromResolvedFile,
-            frameworkCachePolicies: commandType.frameworkCachePolicies,
-            resolvedPackagesCachePolicies: commandType.resolvedPackagesCachePolicies,
+            frameworkCachePolicies: Self.frameworkCachePolicies(from: commandType),
+            resolvedPackagesCachePolicies: Self.resolvedPackagesCachePolicies(from: commandType),
             overwrite: buildOptions.overwrite,
             verbose: globalOptions.verbose,
             experimentalSkipResolve: commandType.experimentalSkipResolve
         )
         self.init(mode: commandType.mode, options: runnerOptions)
+    }
+
+    private static func frameworkCachePolicies(from commandType: CommandType) -> [Runner.Options.FrameworkCachePolicy] {
+        switch commandType {
+        case .create:
+            return .disabled
+        case .prepare(let cachePolicies, _, _):
+            return cachePolicies
+        }
+    }
+
+    private static func resolvedPackagesCachePolicies(from commandType: CommandType) -> [Runner.Options.ResolvedPackagesCachePolicy] {
+        switch commandType {
+        case .create:
+            return .disabled
+        case .prepare(_, let cachePolicies, _):
+            return cachePolicies
+        }
     }
 }
