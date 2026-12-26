@@ -16,9 +16,10 @@ struct PrepareCommandTests {
     }
 
     @Test
-    func experimentalSkipResolveRequiresResolvedPackagesCache() {
-        #expect(throws: (any Error).self) {
+    func experimentalSkipResolveRequiresResolvedPackagesCache() throws {
+        let error = try #require(throws: (any Error).self) {
             try Scipio.Prepare.parse(["--experimental-skip-resolve"])
         }
+        #expect(Scipio.Prepare.message(for: error).contains("--resolved-packages-cache-policy"))
     }
 }
