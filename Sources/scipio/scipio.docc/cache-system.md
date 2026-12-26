@@ -122,3 +122,30 @@ Use remote cache storage to share build artifacts among developers. Remote and c
 You can't use this cache policy with CLI. It's necessary to implement a build script to use a remote disk cache. 
 
 See detail in <doc:build-pipeline>
+
+## Skip Resolving Packages (Experimental)
+
+By default, Scipio runs `swift package resolve` on every run, even if all frameworks are cached. Use `--experimental-skip-resolve` to skip it while the resolved packages cache is up to date.
+
+```bash
+$ scipio prepare MyDependencies \
+    --framework-cache-policy local \
+    --resolved-packages-cache-policy local \
+    --experimental-skip-resolve
+```
+
+If all artifacts are valid or restored from caches, Scipio does not fetch any packages. If any framework or macro is not cached, Scipio resolves packages once before it builds that artifact. This includes binary targets, which are cached in the same way as other targets.
+
+The option requires a resolved packages cache policy other than `disabled`. The `project` policy stores the cache in `.build/scipio`, so use `local` if you remove `.build` between runs.
+
+Scipio logs the reason and resolves packages as usual in the following cases:
+
+- `Package.resolved` does not exist, or has no `originHash`. The root package requires `swift-tools-version` 6.0 or later.
+- `Package.swift` or `Package.resolved` has changed since the cache was written.
+- The root package is at a different path from when the cache was written. Use the same checkout path on CI.
+- The root package has a version-specific manifest, such as `Package@swift-6.0.swift`.
+- The dependencies contain a local package referenced by path, or a registry package.
+
+Scipio cannot detect changes in a dependency's manifest that depend on the environment, such as environment variables or the toolchain version. In such a case, remove the resolved packages cache.
+
+In a build script, set `experimentalSkipResolve` of `Runner.Options` to `true`. The option has an effect only in the prepare mode.
