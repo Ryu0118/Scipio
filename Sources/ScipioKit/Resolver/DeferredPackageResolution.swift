@@ -1,6 +1,14 @@
 import Foundation
 import ScipioKitCore
 
+/// Whether `swift package resolve` has already run for a package graph.
+enum PackageResolutionState: Sendable {
+    /// Packages are resolved, so their checkouts and binary artifacts are available.
+    case completed
+    /// The graph came from the cache. Packages must be resolved before their contents are accessed.
+    case deferred(DeferredPackageResolution)
+}
+
 /// Runs the `swift package resolve` that was skipped, at most once, when a build turns out to need the packages.
 actor DeferredPackageResolution {
     enum Error: LocalizedError {

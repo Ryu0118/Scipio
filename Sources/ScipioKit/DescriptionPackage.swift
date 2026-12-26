@@ -8,7 +8,7 @@ struct DescriptionPackage: PackageLocator, Sendable {
     let graph: ModulesGraph
     let manifest: PackageManifestKit.Manifest
     let jsonDecoder = JSONDecoder()
-    private let deferredResolution: DeferredPackageResolution?
+    private let resolutionState: PackageResolutionState
 
     enum Error: LocalizedError {
         case packageNotDefined
@@ -64,13 +64,17 @@ struct DescriptionPackage: PackageLocator, Sendable {
             executor: executor,
             skipsResolutionIfPossible: skipsResolutionIfPossible && mode == .prepareDependencies
         )
-        self.graph = try await resolver.resolve()
-        self.deferredResolution = await resolver.deferredResolution
+        (self.graph, self.resolutionState) = try await resolver.resolve()
     }
 
     /// Makes the checkouts and binary artifacts available. Call this before accessing the contents of dependencies.
     func ensureResolved() async throws {
-        try await deferredResolution?.ensureResolved()
+        switch resolutionState {
+        case .completed:
+            break
+        case .deferred(let resolution):
+            try await resolution.ensureResolved()
+        }
     }
 
     private struct PackageLocation: PackageLocator {

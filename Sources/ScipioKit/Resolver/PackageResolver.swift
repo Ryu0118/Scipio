@@ -29,9 +29,6 @@ actor PackageResolver {
     private let resolveExecutor: PackageResolveExecutor
     private let skipsResolutionIfPossible: Bool
 
-    /// The resolution to run before accessing package contents. `nil` if the packages are already resolved.
-    private(set) var deferredResolution: DeferredPackageResolution?
-
     init(
         packageLocator: some PackageLocator,
         rootManifest: Manifest,
@@ -58,8 +55,8 @@ actor PackageResolver {
     }
 
     /// Start resolving modules and products from the root manifest.
-    /// - Returns: Graph containing all resolved packages and modules.
-    func resolve() async throws -> ModulesGraph {
+    /// - Returns: Graph containing all resolved packages and modules, and whether the packages are already resolved.
+    func resolve() async throws -> (graph: ModulesGraph, state: PackageResolutionState) {
         if skipsResolutionIfPossible {
             do {
                 return try await resolveFromCache()
@@ -97,11 +94,12 @@ actor PackageResolver {
             await cacheSystem.cacheResolvedPackages(Array(allPackages.values), for: originHash)
         }
 
-        return ModulesGraph(
+        let graph = ModulesGraph(
             rootPackage: rootPackage,
             allPackages: allPackages,
             allModules: allModules
         )
+        return (graph, .completed)
     }
 
     private func restoreCache(for originHash: String?) async -> (
@@ -503,7 +501,7 @@ extension PackageResolver {
     }
 
     /// Builds the graph only from Package.resolved and the resolved packages cache.
-    private func resolveFromCache() async throws -> ModulesGraph {
+    private func resolveFromCache() async throws -> (graph: ModulesGraph, state: PackageResolutionState) {
         let evaluator = ResolutionSkipEvaluator(
             packageDirectory: packageDirectory,
             rootManifest: rootManifest,
@@ -518,12 +516,13 @@ extension PackageResolver {
         let rootPackage = try evaluator.rootPackage(in: allPackages.values)
 
         logger.info("⏭️ Skip resolving packages because the resolved packages cache is up to date.", metadata: .color(.green))
-        self.deferredResolution = DeferredPackageResolution(
+        let deferredResolution = DeferredPackageResolution(
             packageDirectory: packageDirectory,
             expectedPins: packageResolved.pins,
             resolveExecutor: resolveExecutor
         )
-        return ModulesGraph(rootPackage: rootPackage, allPackages: allPackages, allModules: allModules)
+        let graph = ModulesGraph(rootPackage: rootPackage, allPackages: allPackages, allModules: allModules)
+        return (graph, .deferred(deferredResolution))
     }
 
     /// Caches ongoing or finished async work to avoid doing the same work twice.
