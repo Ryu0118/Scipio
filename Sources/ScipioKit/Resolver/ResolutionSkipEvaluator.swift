@@ -17,7 +17,10 @@ extension PackageResolver {
                 case .packageResolvedUnavailable:
                     "Package.resolved is missing or unreadable"
                 case .originHashMissing:
-                    "Package.resolved has no originHash, which requires swift-tools-version 6.0 or later"
+                    """
+                    Package.resolved has no originHash. \
+                    Use swift-tools-version 6.0 or later, and then delete and regenerate Package.resolved
+                    """
                 case .snapshotUnavailable:
                     "no valid resolved packages cache is available"
                 case .localPackage(let identity):

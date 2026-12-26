@@ -150,7 +150,7 @@ Scipio also resolves packages, and logs the reason, if it cannot use the cached 
 |---|---|
 | There is no resolved packages cache yet, such as on the first run | There is no package graph to read. |
 | The root manifest or the pins in `Package.resolved` have changed | The cached graph is out of date. Changes only in comments or formatting do not count. |
-| `Package.resolved` does not exist or has no `originHash` | Scipio uses `originHash` to find the cache. It requires `swift-tools-version` 6.0 or later in the root package. |
+| `Package.resolved` does not exist or has no `originHash` | Scipio uses `originHash` to find the cache. It requires `swift-tools-version` 6.0 or later in the root package. After you raise the version, delete and regenerate an existing `Package.resolved`. |
 | The root package is at a different path | The cached graph contains absolute paths. Use the same checkout path on CI. |
 | A dependency is a local package referenced by path | Its contents can change without a change in the root package. |
 | A dependency comes from a package registry | The cache key needs the registry URL, which is stored in the downloaded package. |
