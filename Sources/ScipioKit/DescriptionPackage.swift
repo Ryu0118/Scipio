@@ -43,7 +43,7 @@ struct DescriptionPackage: PackageLocator, Sendable {
     ///   If it is `true`, Package.resolved never be updated.
     ///   Instead, the resolving will fail if the Package.resolved is mis-matched with the workspace.
     /// - Parameter skipsResolutionIfPossible: Whether to use the resolved packages cache without running `swift package resolve`.
-    ///   It has an effect only in the prepare mode: in the create mode, the root package's own sources are built.
+    ///   It has an effect only in the prepare mode.
     init(
         packageDirectory: URL,
         mode: Runner.Mode,
@@ -68,7 +68,7 @@ struct DescriptionPackage: PackageLocator, Sendable {
         (self.graph, self.resolutionState) = try await resolver.resolve()
     }
 
-    /// Makes the checkouts and binary artifacts available. Call this before accessing the contents of dependencies.
+    /// Call this before accessing the checkouts or binary artifacts of dependencies.
     func ensureResolved() async throws {
         switch resolutionState {
         case .completed:

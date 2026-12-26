@@ -3,13 +3,13 @@ import ScipioKitCore
 
 /// Whether `swift package resolve` has already run for a package graph.
 enum PackageResolutionState: Sendable {
-    /// Packages are resolved, so their checkouts and binary artifacts are available.
+    /// Checkouts and binary artifacts are available.
     case completed
-    /// The graph came from the cache. Packages must be resolved before their contents are accessed.
+    /// Packages must be resolved before their contents are accessed.
     case deferred(DeferredPackageResolution)
 }
 
-/// Runs the `swift package resolve` that was skipped, at most once, when a build turns out to need the packages.
+/// Runs the skipped `swift package resolve` at most once.
 actor DeferredPackageResolution {
     enum Error: LocalizedError {
         case pinsChanged
@@ -39,7 +39,6 @@ actor DeferredPackageResolution {
 
     func ensureResolved() async throws {
         if let task {
-            // Wait for the resolution in progress instead of returning before packages are available.
             return try await task.value
         }
 
@@ -50,7 +49,7 @@ actor DeferredPackageResolution {
                 throw Error.pinsChanged
             }
         }
-        // Store the task before the first suspension so that concurrent callers share one resolution.
+        // Store the task before awaiting it so that concurrent callers share one resolution.
         self.task = task
         try await task.value
     }

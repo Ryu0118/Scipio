@@ -134,8 +134,7 @@ actor PackageResolver {
             return nil
         }
 
-        // Skipping needs the root package from the cache. Discard a cache written for another location
-        // or root manifest here, so that this run replaces it.
+        // Discard the cache so that this run replaces it with one usable for skipping.
         if skipsResolutionIfPossible, !packages.contains(where: { $0.manifest == rootManifest }) {
             logger.info("Discarding resolved packages written for a different root manifest or location.")
             return nil

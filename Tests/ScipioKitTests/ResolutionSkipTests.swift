@@ -4,7 +4,6 @@ import Testing
 @testable @_spi(Internals) import ScipioKit
 @testable import ScipioKitCore
 
-/// Runs SwiftPM to check when packages are resolved.
 struct ResolutionSkipTests {
     private let fileSystem = LocalFileSystem.default
 
@@ -158,7 +157,7 @@ struct ResolutionSkipTests {
 
 private struct BuildStopped: Error {}
 
-/// A root package which depends on a tagged local repository, so that SwiftPM resolves it without network access.
+// Depends on a tagged local repository so that SwiftPM resolves it without network access.
 private struct ResolutionSkipFixture {
     let rootDirectory: URL
     let cacheDirectory: URL
@@ -234,7 +233,6 @@ private struct ResolutionSkipFixture {
         return (package, executor)
     }
 
-    /// Writes the cache, and then loads the package only from it.
     func loadPackageFromCache() async throws -> (DescriptionPackage, RecordingExecutor) {
         _ = try await loadPackage()
         try removeBuildDirectory()
@@ -263,7 +261,6 @@ private struct ResolutionSkipFixture {
     }
 }
 
-/// Runs real commands and records them.
 private actor RecordingExecutor: Executor {
     private let base = ProcessExecutor(errorDecoder: StandardOutputDecoder())
     private var commands: [[String]] = []
@@ -278,7 +275,7 @@ private actor RecordingExecutor: Executor {
     }
 }
 
-/// Finds frameworks by name, because the cache key of a local repository contains the location of its checkout.
+// Finds frameworks by name because the cache key of a local repository contains the location of its checkout.
 private struct NamedFrameworkStorage: FrameworkCacheStorage {
     let names: Set<String>
     let displayName = "NamedFrameworkStorage"
