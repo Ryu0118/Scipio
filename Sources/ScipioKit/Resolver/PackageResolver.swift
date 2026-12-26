@@ -27,18 +27,24 @@ actor PackageResolver {
     private let cacheSystem: PackageResolver.CacheSystem
     private let fileSystem: any FileSystem
     private let executor: any Executor
+    private let skipsResolutionIfPossible: Bool
+
+    /// The resolution to run before accessing package contents. `nil` if the packages are already resolved.
+    private(set) var deferredResolution: DeferredPackageResolution?
 
     init(
         packageLocator: some PackageLocator,
         rootManifest: Manifest,
         cachePolicies: [Runner.Options.ResolvedPackagesCachePolicy],
         fileSystem: some FileSystem,
-        executor: some Executor = ProcessExecutor(errorDecoder: StandardOutputDecoder())
+        executor: some Executor = ProcessExecutor(errorDecoder: StandardOutputDecoder()),
+        skipsResolutionIfPossible: Bool = false
     ) async {
         self.packageDirectory = packageLocator.packageDirectory
         self.rootManifest = rootManifest
         self.fileSystem = fileSystem
         self.executor = executor
+        self.skipsResolutionIfPossible = skipsResolutionIfPossible
         self.manifestLoader = ManifestLoader(executor: executor)
         self.cacheSystem = CacheSystem(
             fileSystem: fileSystem,
@@ -53,12 +59,23 @@ actor PackageResolver {
     /// Start resolving modules and products from the root manifest.
     /// - Returns: Graph containing all resolved packages and modules.
     func resolve() async throws -> ModulesGraph {
+        var canRestoreCache = true
+        if skipsResolutionIfPossible {
+            do {
+                return try await resolveFromCache()
+            } catch let rejection as ResolutionSkipEvaluator.Rejection {
+                logger.info("ℹ️ Cannot skip resolving packages: \(rejection).")
+                // Replace a snapshot that can never be used here, so that later runs can skip.
+                canRestoreCache = rejection != .rootPackageMismatch
+            }
+        }
+
         // Run `swift package resolve` and read Package.resolved`
         let packageResolved = try await PackageResolveExecutor(fileSystem: fileSystem, executor: executor).execute(packageDirectory: packageDirectory)
         self.pins = Dictionary(uniqueKeysWithValues: packageResolved?.pins.map { ($0.id, $0) } ?? [])
 
         // Try to restore resolved packages from cache
-        async let restoreTask = restoreCache(for: packageResolved?.originHash)
+        async let restoreTask = restoreCache(for: canRestoreCache ? packageResolved?.originHash : nil)
 
         // Run `swift package show-dependencies` and parse dependency tree
         async let showDependenciesTask = ShowDependenciesParser(executor: executor).parse(packageDirectory: packageDirectory)
@@ -476,6 +493,30 @@ actor PackageResolver {
 }
 
 extension PackageResolver {
+    /// Builds the graph only from Package.resolved and the resolved packages cache.
+    private func resolveFromCache() async throws -> ModulesGraph {
+        let evaluator = ResolutionSkipEvaluator(
+            packageDirectory: packageDirectory,
+            rootManifest: rootManifest,
+            fileSystem: fileSystem
+        )
+        let packageResolved = try evaluator.loadUpToDatePackageResolved()
+        // `restoreCache` validates the restored packages against these pins.
+        self.pins = Dictionary(uniqueKeysWithValues: packageResolved.pins.map { ($0.id, $0) })
+        guard let (allPackages, allModules) = await restoreCache(for: packageResolved.originHash) else {
+            throw ResolutionSkipEvaluator.Rejection.snapshotUnavailable
+        }
+        let rootPackage = try evaluator.rootPackage(in: allPackages.values)
+
+        logger.info("⏭️ Skip resolving packages because the resolved packages cache is up to date.", metadata: .color(.green))
+        self.deferredResolution = DeferredPackageResolution(
+            packageDirectory: packageDirectory,
+            expectedPins: packageResolved.pins,
+            resolveExecutor: PackageResolveExecutor(fileSystem: fileSystem, executor: executor)
+        )
+        return ModulesGraph(rootPackage: rootPackage, allPackages: allPackages, allModules: allModules)
+    }
+
     /// Caches ongoing or finished async work to avoid doing the same work twice.
     enum AsyncCacheEntry<T> {
         case inProgress(Task<T, Error>)
