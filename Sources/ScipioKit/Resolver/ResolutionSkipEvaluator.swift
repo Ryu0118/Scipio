@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 import PackageManifestKit
 import ScipioKitCore
@@ -9,8 +8,6 @@ extension PackageResolver {
         enum Rejection: Error, Equatable, CustomStringConvertible {
             case packageResolvedUnavailable
             case originHashMissing
-            case versionSpecificManifest(String)
-            case originHashMismatch
             case snapshotUnavailable
             case localPackage(String)
             case registryPackage(String)
@@ -21,10 +18,6 @@ extension PackageResolver {
                     "Package.resolved is missing or unreadable"
                 case .originHashMissing:
                     "Package.resolved has no originHash, which requires swift-tools-version 6.0 or later"
-                case .versionSpecificManifest(let name):
-                    "the version-specific manifest \(name) is not supported"
-                case .originHashMismatch:
-                    "Package.swift has changed since Package.resolved was written"
                 case .snapshotUnavailable:
                     "no valid resolved packages cache is available"
                 case .localPackage(let identity):
@@ -37,32 +30,20 @@ extension PackageResolver {
 
         let packageDirectory: URL
         let rootManifest: Manifest
-        let fileSystem: any FileSystem
         let resolveExecutor: PackageResolveExecutor
 
-        /// Loads Package.resolved after checking that it still describes the current root manifest.
-        func loadUpToDatePackageResolved() throws -> PackageResolved {
+        /// Loads Package.resolved, whose origin hash identifies the resolved packages cache.
+        func loadPackageResolved() throws -> PackageResolved {
             guard let packageResolved = try? resolveExecutor.loadPackageResolved(packageDirectory: packageDirectory) else {
                 throw Rejection.packageResolvedUnavailable
             }
-            guard let originHash = packageResolved.originHash else {
+            guard packageResolved.originHash != nil else {
                 throw Rejection.originHashMissing
-            }
-            // SwiftPM hashes the manifest selected for the current toolchain, which can be one of these.
-            let entries = try fileSystem.getDirectoryContents(packageDirectory)
-            if let name = entries.first(where: { $0.hasPrefix("Package@swift-") && $0.hasSuffix(".swift") }) {
-                throw Rejection.versionSpecificManifest(name)
-            }
-            // SwiftPM defines the origin hash as the SHA-256 of the root manifest contents.
-            let manifestContents = try fileSystem.readFileContents(packageDirectory.appending(component: "Package.swift"))
-            let manifestHash = SHA256.hash(data: manifestContents).map { String(format: "%02x", $0) }.joined()
-            guard manifestHash == originHash else {
-                throw Rejection.originHashMismatch
             }
             return packageResolved
         }
 
-        /// Returns the root package if every restored package can be used without its checkout.
+        /// Returns the root package if it was cached for the current root manifest, and every restored package can be used without its checkout.
         func rootPackage(in packages: some Collection<ResolvedPackage>) throws -> ResolvedPackage {
             guard let rootPackage = packages.first(where: { $0.manifest == rootManifest }) else {
                 throw Rejection.snapshotUnavailable

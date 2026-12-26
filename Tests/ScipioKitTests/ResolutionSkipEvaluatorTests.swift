@@ -9,27 +9,26 @@ struct ResolutionSkipEvaluatorTests {
 
     private let fileSystem = LocalFileSystem.default
 
-    @Test("Accepts Package.resolved written for the current manifest", .temporaryDirectory)
-    func acceptsUpToDatePackageResolved() throws {
+    @Test("Loads Package.resolved with an origin hash", .temporaryDirectory)
+    func loadsPackageResolved() throws {
         let evaluator = try makeEvaluator()
-        try writePackageResolved(#"{"originHash": "64ac55f517a239e6c1c8d3210e8705806aaaf7e2b315be81ecac58da0b3842a0", "pins": [], "version": 3}"#)
+        try writePackageResolved(#"{"originHash": "hash", "pins": [], "version": 3}"#)
 
-        let packageResolved = try evaluator.loadUpToDatePackageResolved()
+        let packageResolved = try evaluator.loadPackageResolved()
 
-        #expect(packageResolved.originHash == "64ac55f517a239e6c1c8d3210e8705806aaaf7e2b315be81ecac58da0b3842a0")
+        #expect(packageResolved.originHash == "hash")
     }
 
     @Test(
-        "Rejects Package.resolved that is not proven to be up to date",
+        "Rejects Package.resolved that cannot identify a cache",
         .temporaryDirectory,
         arguments: [
             (nil, .packageResolvedUnavailable),
             ("{", .packageResolvedUnavailable),
             (#"{"pins": [], "version": 2}"#, .originHashMissing),
-            (#"{"originHash": "outdated", "pins": [], "version": 3}"#, .originHashMismatch),
         ] as [(String?, PackageResolver.ResolutionSkipEvaluator.Rejection)]
     )
-    func rejectsUnverifiablePackageResolved(
+    func rejectsUnusablePackageResolved(
         contents: String?,
         rejection: PackageResolver.ResolutionSkipEvaluator.Rejection
     ) throws {
@@ -39,18 +38,7 @@ struct ResolutionSkipEvaluatorTests {
         }
 
         #expect(throws: rejection) {
-            try evaluator.loadUpToDatePackageResolved()
-        }
-    }
-
-    @Test("Rejects a root package with a version-specific manifest", .temporaryDirectory)
-    func rejectsVersionSpecificManifest() throws {
-        let evaluator = try makeEvaluator()
-        try writePackageResolved(#"{"originHash": "64ac55f517a239e6c1c8d3210e8705806aaaf7e2b315be81ecac58da0b3842a0", "pins": [], "version": 3}"#)
-        try fileSystem.writeFileContents(TemporaryDirectory.url.appending(component: "Package@swift-6.0.swift"), string: "")
-
-        #expect(throws: Evaluator.Rejection.versionSpecificManifest("Package@swift-6.0.swift")) {
-            try evaluator.loadUpToDatePackageResolved()
+            try evaluator.loadPackageResolved()
         }
     }
 
@@ -94,14 +82,10 @@ struct ResolutionSkipEvaluatorTests {
         }
     }
 
-    /// The origin hash in the tests is the SHA-256 of the Package.swift written here.
     private func makeEvaluator() throws -> Evaluator {
-        let directory = TemporaryDirectory.url
-        try fileSystem.writeFileContents(directory.appending(component: "Package.swift"), string: "// swift-tools-version: 6.0\n")
-        return try Evaluator(
-            packageDirectory: directory,
+        try Evaluator(
+            packageDirectory: TemporaryDirectory.url,
             rootManifest: ResolvedGraphFixtures.manifest(identity: "root"),
-            fileSystem: fileSystem,
             resolveExecutor: .init(fileSystem: fileSystem, executor: ProcessExecutor())
         )
     }

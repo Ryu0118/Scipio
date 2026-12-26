@@ -141,9 +141,8 @@ The option requires a resolved packages cache policy other than `disabled`. The 
 Scipio logs the reason and resolves packages as usual in the following cases:
 
 - `Package.resolved` does not exist, or has no `originHash`. The root package requires `swift-tools-version` 6.0 or later.
-- `Package.swift` or `Package.resolved` has changed since the cache was written.
+- The contents of the root manifest or the pins in `Package.resolved` have changed since the cache was written. Changes only in comments or formatting do not count.
 - The root package is at a different path from when the cache was written. Use the same checkout path on CI.
-- The root package has a version-specific manifest, such as `Package@swift-6.0.swift`.
 - The dependencies contain a local package referenced by path, or a registry package.
 
 Scipio cannot detect changes in a dependency's manifest that depend on the environment, such as environment variables or the toolchain version. In such a case, remove the resolved packages cache.

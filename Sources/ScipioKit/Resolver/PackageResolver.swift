@@ -507,10 +507,9 @@ extension PackageResolver {
         let evaluator = ResolutionSkipEvaluator(
             packageDirectory: packageDirectory,
             rootManifest: rootManifest,
-            fileSystem: fileSystem,
             resolveExecutor: resolveExecutor
         )
-        let packageResolved = try evaluator.loadUpToDatePackageResolved()
+        let packageResolved = try evaluator.loadPackageResolved()
         // `restoreCache` validates the restored packages against these pins.
         setPins(packageResolved.pins)
         guard let (allPackages, allModules) = await restoreCache(for: packageResolved.originHash) else {

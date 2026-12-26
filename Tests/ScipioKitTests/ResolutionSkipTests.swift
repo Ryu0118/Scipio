@@ -71,16 +71,19 @@ struct ResolutionSkipTests {
         #expect(await secondExecutor.count(of: "resolve") == 0)
     }
 
-    @Test("Resolves again when the root manifest changes", .temporaryDirectory)
-    func resolvesAfterManifestChange() async throws {
+    @Test("Resolves again only if the evaluated root manifest changes", .temporaryDirectory, arguments: [
+        ("// changed", 0),
+        ("package.platforms = [.macOS(.v14)]", 1),
+    ])
+    func resolvesAfterManifestChange(addedLine: String, resolveCount: Int) async throws {
         let fixture = try await ResolutionSkipFixture.make()
         _ = try await fixture.loadPackage()
         let manifestURL = fixture.rootDirectory.appending(component: "Package.swift")
-        try fileSystem.writeFileContents(manifestURL, data: fileSystem.readFileContents(manifestURL) + Data("// changed\n".utf8))
+        try fileSystem.writeFileContents(manifestURL, data: fileSystem.readFileContents(manifestURL) + Data("\n\(addedLine)\n".utf8))
 
         let (_, executor) = try await fixture.loadPackage()
 
-        #expect(await executor.count(of: "resolve") == 1)
+        #expect(await executor.count(of: "resolve") == resolveCount)
     }
 
     @Test("Resolves only if a framework is missing from the cache", .temporaryDirectory, arguments: [
