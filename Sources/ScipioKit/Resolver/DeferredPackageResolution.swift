@@ -38,14 +38,19 @@ actor DeferredPackageResolution {
     }
 
     func ensureResolved() async throws {
-        // Store the task before the first suspension so that concurrent callers share one resolution.
-        let task = self.task ?? Task { [packageDirectory, expectedPins, resolveExecutor] in
+        if let task {
+            // Wait for the resolution in progress instead of returning before packages are available.
+            return try await task.value
+        }
+
+        let task = Task { [packageDirectory, expectedPins, resolveExecutor] in
             logger.info("🔁 Some artifacts are not cached. Resolving Dependencies...")
             let packageResolved = try await resolveExecutor.execute(packageDirectory: packageDirectory)
             guard Set(packageResolved?.pins ?? []) == expectedPins else {
                 throw Error.pinsChanged
             }
         }
+        // Store the task before the first suspension so that concurrent callers share one resolution.
         self.task = task
         try await task.value
     }
