@@ -13,6 +13,7 @@ struct ResolutionSkipTests {
     func skipsAndDefersResolution() async throws {
         let fixture = try await ResolutionSkipFixture.make()
         let (resolved, firstExecutor) = try await fixture.loadPackage()
+        try await resolved.ensureResolved()
         #expect(await firstExecutor.count(of: "resolve") == 1)
 
         try fixture.removeBuildDirectory()
@@ -33,13 +34,6 @@ struct ResolutionSkipTests {
         }
         #expect(await executor.count(of: "resolve") == 1)
         #expect(fileSystem.exists(fixture.checkoutsDirectory))
-    }
-
-    @Test("Does not resolve again if packages are already resolved", .temporaryDirectory)
-    func ensureResolvedIsNoOpAfterResolution() async throws {
-        let (package, executor) = try await ResolutionSkipFixture.make().loadPackage()
-        try await package.ensureResolved()
-        #expect(await executor.count(of: "resolve") == 1)
     }
 
     @Test("Never skips when disabled or in the create mode", .temporaryDirectory)
@@ -119,7 +113,7 @@ struct ResolutionSkipTests {
         let identity = dependency.id.packageIdentity
         #expect(try evaluator.rootPackage(in: [dependency, root]) == root)
 
-        #expect(throws: PackageResolver.ResolutionSkipEvaluator.Rejection.rootPackageMismatch) {
+        #expect(throws: PackageResolver.ResolutionSkipEvaluator.Rejection.snapshotUnavailable) {
             try evaluator.rootPackage(in: [dependency])
         }
         dependency.resolvedPackageKind = .fileSystem(fixture.rootDirectory)
@@ -135,7 +129,6 @@ struct ResolutionSkipTests {
     @Test("Fails if the deferred resolution changes pins", .temporaryDirectory)
     func rejectsChangedPins() async throws {
         let fixture = try await ResolutionSkipFixture.make()
-        _ = try await fixture.loadPackage()
         let resolution = DeferredPackageResolution(
             packageDirectory: fixture.rootDirectory,
             expectedPins: [],
@@ -240,10 +233,16 @@ private struct ResolutionSkipFixture {
         if includesMacro {
             targets += [#".macro(name: "Plugin")"#, #".target(name: "UsesMacro", dependencies: ["Plugin"])"#]
             productTargets.append("UsesMacro")
-            try write("@main struct Plugin { static func main() {} }", to: library.appending(components: "Sources", "Plugin", "Plugin.swift"))
-            try write("public struct UsesMacro {}", to: library.appending(components: "Sources", "UsesMacro", "UsesMacro.swift"))
+            try fileSystem.writeFileContents(
+                library.appending(components: "Sources", "Plugin", "Plugin.swift"),
+                string: "@main struct Plugin { static func main() {} }"
+            )
+            try fileSystem.writeFileContents(
+                library.appending(components: "Sources", "UsesMacro", "UsesMacro.swift"),
+                string: "public struct UsesMacro {}"
+            )
         }
-        try write("""
+        try fileSystem.writeFileContents(library.appending(component: "Package.swift"), string: """
         // swift-tools-version: 6.0
         import PackageDescription
         import CompilerPluginSupport
@@ -253,11 +252,11 @@ private struct ResolutionSkipFixture {
             products: [.library(name: "Library", targets: \(productTargets))],
             targets: [\(targets.joined(separator: ", "))]
         )
-        """, to: library.appending(component: "Package.swift"))
+        """)
         try await commitAndTag(library)
 
-        try write("", to: root.appending(components: "Sources", "Root", "Root.swift"))
-        try write("""
+        try fileSystem.writeFileContents(root.appending(components: "Sources", "Root", "Root.swift"), string: "")
+        try fileSystem.writeFileContents(root.appending(component: "Package.swift"), string: """
         // swift-tools-version: 6.0
         import PackageDescription
         let package = Package(
@@ -266,7 +265,7 @@ private struct ResolutionSkipFixture {
             dependencies: [.package(url: "\(library.absoluteString)", exact: "1.0.0")],
             targets: [.target(name: "Root", dependencies: [.product(name: "Library", package: "Library")])]
         )
-        """, to: root.appending(component: "Package.swift"))
+        """)
         return Self(rootDirectory: root, cacheDirectory: directory.appending(component: "ResolvedPackages"))
     }
 
@@ -287,7 +286,13 @@ private struct ResolutionSkipFixture {
     }
 
     func makeEvaluator(rootManifest: Manifest) -> PackageResolver.ResolutionSkipEvaluator {
-        .init(packageDirectory: rootDirectory, rootManifest: rootManifest, fileSystem: LocalFileSystem.default)
+        let fileSystem = LocalFileSystem.default
+        return .init(
+            packageDirectory: rootDirectory,
+            rootManifest: rootManifest,
+            fileSystem: fileSystem,
+            resolveExecutor: .init(fileSystem: fileSystem, executor: ProcessExecutor())
+        )
     }
 
     func removeBuildDirectory() throws {
@@ -299,11 +304,6 @@ private struct ResolutionSkipFixture {
         try removeBuildDirectory()
         try LocalFileSystem.default.copy(from: rootDirectory, to: destination)
         return Self(rootDirectory: destination, cacheDirectory: cacheDirectory)
-    }
-
-    private static func write(_ contents: String, to url: URL) throws {
-        try LocalFileSystem.default.createDirectory(url.deletingLastPathComponent(), recursive: true)
-        try LocalFileSystem.default.writeFileContents(url, data: Data(contents.utf8))
     }
 
     private static func commitAndTag(_ directory: URL) async throws {
@@ -341,7 +341,7 @@ private struct NamedFrameworkStorage: FrameworkCacheStorage {
     }
 
     func fetchArtifacts(for cacheKey: some CacheKey, to destinationDir: URL) async throws {
-        let framework = destinationDir.appending(component: "\(cacheKey.targetName).xcframework")
+        let framework = destinationDir.appending(component: cacheKey.frameworkName)
         try LocalFileSystem.default.createDirectory(framework, recursive: true)
     }
 

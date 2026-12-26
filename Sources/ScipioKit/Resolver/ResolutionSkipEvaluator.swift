@@ -12,7 +12,6 @@ extension PackageResolver {
             case versionSpecificManifest(String)
             case originHashMismatch
             case snapshotUnavailable
-            case rootPackageMismatch
             case localPackage(String)
             case registryPackage(String)
 
@@ -28,8 +27,6 @@ extension PackageResolver {
                     "Package.swift has changed since Package.resolved was written"
                 case .snapshotUnavailable:
                     "no valid resolved packages cache is available"
-                case .rootPackageMismatch:
-                    "the resolved packages cache was written for a different root manifest or location"
                 case .localPackage(let identity):
                     "changes in the local package \(identity) cannot be detected"
                 case .registryPackage(let identity):
@@ -41,11 +38,11 @@ extension PackageResolver {
         let packageDirectory: URL
         let rootManifest: Manifest
         let fileSystem: any FileSystem
+        let resolveExecutor: PackageResolveExecutor
 
         /// Loads Package.resolved after checking that it still describes the current root manifest.
         func loadUpToDatePackageResolved() throws -> PackageResolved {
-            guard let data = try? fileSystem.readFileContents(packageDirectory.appending(component: "Package.resolved")),
-                  let packageResolved = try? JSONDecoder().decode(PackageResolved.self, from: data) else {
+            guard let packageResolved = try? resolveExecutor.loadPackageResolved(packageDirectory: packageDirectory) else {
                 throw Rejection.packageResolvedUnavailable
             }
             guard let originHash = packageResolved.originHash else {
@@ -67,9 +64,8 @@ extension PackageResolver {
 
         /// Returns the root package if every restored package can be used without its checkout.
         func rootPackage(in packages: some Collection<ResolvedPackage>) throws -> ResolvedPackage {
-            // The manifest carries the root location, and its evaluated contents can depend on the environment.
             guard let rootPackage = packages.first(where: { $0.manifest == rootManifest }) else {
-                throw Rejection.rootPackageMismatch
+                throw Rejection.snapshotUnavailable
             }
             for package in packages where package.id != rootPackage.id {
                 switch package.resolvedPackageKind {
