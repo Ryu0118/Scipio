@@ -315,6 +315,7 @@ struct FrameworkProducer {
                     if let sourceStorage {
                         result.restoredSetsToSourceStorage[[buildTarget]] = sourceStorage
                     } else {
+                        try await descriptionPackage.ensureResolved()
                         try await buildXCFrameworks(buildTarget, pifInputCache: pifInputCache)
                         result.builtTargets.append(buildTarget)
                         if !localProducers.isEmpty {
